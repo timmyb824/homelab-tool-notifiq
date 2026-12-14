@@ -7,7 +7,6 @@ from typing import Any
 
 from src.metrics import (
     MESSAGE_PROCESSING_TIME,
-    MESSAGES_DEAD_LETTERED,
     MESSAGES_DELIVERED,
     MESSAGES_ERRORS,
     MESSAGES_PICKED_UP,
@@ -107,7 +106,6 @@ def process_message(
             title, _ = send_once(body, pushover_clients)
         except PermanentDeliveryError as error:
             MESSAGES_ERRORS.labels(backend=backend).inc()
-            MESSAGES_DEAD_LETTERED.labels(backend=backend, reason=error.reason).inc()
             logging.error(f"Dead-lettering message ({error.reason}): {error}")
             return DeadLetter(reason=error.reason, detail=str(error))
         except TransientDeliveryError as error:
@@ -122,9 +120,6 @@ def process_message(
             # A malformed field (e.g. a non-string device list) must not crash-loop the
             # consumer on a message it can never send; dead-letter it like any bad input.
             MESSAGES_ERRORS.labels(backend=backend).inc()
-            MESSAGES_DEAD_LETTERED.labels(
-                backend=backend, reason="unexpected_error"
-            ).inc()
             logging.exception("Dead-lettering message (unexpected_error)")
             return DeadLetter(reason="unexpected_error", detail=repr(error))
         MESSAGES_DELIVERED.labels(backend=backend).inc()

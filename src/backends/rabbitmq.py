@@ -9,6 +9,7 @@ from pika.exceptions import AMQPError
 from src.config import RabbitMQSettings
 from src.delivery import DeadLetter, ShutdownRequested, backoff_seconds
 from src.health import ConsumerState
+from src.metrics import MESSAGES_DEAD_LETTERED
 
 # Handles one message body; `wait` sleeps between delivery retries.
 MessageHandler = Callable[[bytes, Callable[[float], None]], DeadLetter | None]
@@ -67,7 +68,10 @@ def run_rabbitmq_consumer(
                     break
                 if method is None or body is None:
                     continue
-                handle_message(body, wait)
+                if dead_letter := handle_message(body, wait):
+                    MESSAGES_DEAD_LETTERED.labels(
+                        backend="rabbitmq", reason=dead_letter.reason
+                    ).inc()
                 channel.basic_ack(method.delivery_tag)
         except ShutdownRequested:
             logging.info("Shutdown requested mid-retry; message left unacknowledged")

@@ -8,6 +8,7 @@ from confluent_kafka import Consumer, KafkaException, Message, Producer
 from src.config import KafkaSettings
 from src.delivery import DeadLetter, ShutdownRequested, backoff_seconds
 from src.health import ConsumerState
+from src.metrics import MESSAGES_DEAD_LETTERED
 
 # Handles one message body; `wait` sleeps between delivery retries.
 MessageHandler = Callable[[bytes, Callable[[float], None]], DeadLetter | None]
@@ -25,13 +26,19 @@ class MissingTopicError(Exception):
 
 
 def build_client_config(
-    settings: KafkaSettings, **extra_settings: str
+    settings: KafkaSettings,
+    defaults: dict[str, str] | None = None,
+    enforced: dict[str, str | bool] | None = None,
 ) -> dict[str, str | bool]:
-    """Merge defaults, caller settings and KAFKA_CONF_* overrides (overrides win)."""
+    """
+    Merge `defaults`, then KAFKA_CONF_* overrides, then `enforced` settings.
+    Enforced settings (delivery safety) cannot be overridden from the environment.
+    """
     return {
         "bootstrap.servers": settings.bootstrap_servers,
-        **extra_settings,
+        **(defaults or {}),
         **settings.librdkafka_overrides,
+        **(enforced or {}),
     }
 
 
@@ -95,6 +102,28 @@ def publish_dead_letter(
         )
 
 
+def publish_dead_letter_until_stored(
+    producer: Producer,
+    settings: KafkaSettings,
+    message: Message,
+    dead_letter: DeadLetter,
+    wait: Callable[[float], None],
+) -> None:
+    """Retry publish_dead_letter with backoff until stored; counts the metric once it is."""
+    attempt = 0
+    while True:
+        try:
+            publish_dead_letter(producer, settings, message, dead_letter)
+        except KafkaException as error:
+            attempt += 1
+            delay = backoff_seconds(attempt)
+            logging.error(f"Dead-letter write failed: {error}; retrying in {delay}s")
+            wait(delay)
+            continue
+        MESSAGES_DEAD_LETTERED.labels(backend="kafka", reason=dead_letter.reason).inc()
+        return
+
+
 def run_kafka_consumer(
     settings: KafkaSettings,
     handle_message: MessageHandler,
@@ -110,21 +139,31 @@ def run_kafka_consumer(
     consumer = Consumer(
         build_client_config(
             settings,
-            **{
+            defaults={
                 "group.id": settings.consumer_group_id,
-                "enable.auto.commit": False,
-                "auto.offset.reset": "earliest",
                 "max.poll.interval.ms": MAX_POLL_INTERVAL_MS,
             },
+            # Committing early or skipping to `latest` would lose alerts.
+            enforced={"enable.auto.commit": False, "auto.offset.reset": "earliest"},
         )
     )
     producer = Producer(build_client_config(settings))
 
+    last_probe_at = 0.0
+
+    def refresh_connectivity() -> None:
+        """Probe the broker at most every BROKER_PROBE_INTERVAL_SECONDS and update /readyz."""
+        nonlocal last_probe_at
+        if time.monotonic() - last_probe_at > BROKER_PROBE_INTERVAL_SECONDS:
+            last_probe_at = time.monotonic()
+            state.connected = probe_broker(consumer)
+
     def wait(seconds: float) -> None:
-        """Sleep between delivery retries; abort promptly on shutdown."""
+        """Sleep between retries; abort promptly on shutdown, keep /readyz honest."""
         deadline = time.monotonic() + seconds
         while (remaining := deadline - time.monotonic()) > 0:
             state.mark_alive()
+            refresh_connectivity()
             if stop_event.wait(min(1.0, remaining)):
                 raise ShutdownRequested
 
@@ -132,12 +171,9 @@ def run_kafka_consumer(
         wait_for_topics(consumer, settings, stop_event, state)
         consumer.subscribe([settings.topic])
         logging.info(f"Listening for messages on topic '{settings.topic}'...")
-        last_probe_at = 0.0
         while not stop_event.is_set():
             state.mark_alive()
-            if time.monotonic() - last_probe_at > BROKER_PROBE_INTERVAL_SECONDS:
-                last_probe_at = time.monotonic()
-                state.connected = probe_broker(consumer)
+            refresh_connectivity()
             if (message := consumer.poll(1.0)) is None:
                 continue
             if message_error := message.error():
@@ -146,7 +182,9 @@ def run_kafka_consumer(
             try:
                 dead_letter = handle_message(message.value() or b"", wait)
                 if dead_letter is not None:
-                    publish_dead_letter(producer, settings, message, dead_letter)
+                    publish_dead_letter_until_stored(
+                        producer, settings, message, dead_letter, wait
+                    )
             except ShutdownRequested:
                 logging.info("Shutdown requested mid-retry; offset not committed")
                 break

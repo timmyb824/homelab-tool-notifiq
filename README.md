@@ -35,7 +35,7 @@ Suggested topic settings for a single broker: 1 partition each, `retention.ms` 7
 
 **RabbitMQ** (`MESSAGE_BROKER=rabbitmq`): `RABBITMQ_HOST` (`rabbitmq`), `RABBITMQ_PORT` (`5672`), `RABBITMQ_USER`/`RABBITMQ_PASS` (`guest`), `RABBITMQ_QUEUE` (`alerts`), `RABBITMQ_VHOST` (`/`).
 
-See `.env.example`.
+See `.env.example`; `docker compose up` needs it copied to `.env` first (`cp .env.example .env`).
 
 ## Message format
 

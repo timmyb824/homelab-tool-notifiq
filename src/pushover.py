@@ -20,7 +20,19 @@ PUSHOVER_PRIORITY_MAP = {
 }
 
 # Message fields forwarded to Pushover untouched when present.
-PASSTHROUGH_FIELDS = ("device", "sound", "timestamp", "url", "url_title", "ttl")
+PASSTHROUGH_FIELDS = (
+    "device",
+    "sound",
+    "timestamp",
+    "url",
+    "url_title",
+    "ttl",
+    "retry",
+    "expire",
+    "callback",
+)
+# Pushover rejects priority 2 without these; used when the message omits them.
+EMERGENCY_DEFAULTS = {"retry": 60, "expire": 3600}
 
 
 class TransientDeliveryError(Exception):
@@ -71,6 +83,8 @@ class PushoverClient:
         if "pushover_device" in fields:
             devices = fields["pushover_device"]
             data["device"] = ",".join(devices) if isinstance(devices, list) else devices
+        if data.get("priority") == 2:
+            data = {**EMERGENCY_DEFAULTS, **data}
         for name in PASSTHROUGH_FIELDS:
             if name in fields:
                 data[name] = fields[name]
@@ -79,7 +93,7 @@ class PushoverClient:
         if "attachment" in fields:
             files = {"attachment": fields["attachment"]}
         elif "attachment_base64" in fields:
-            files = {"attachment_base64": fields["attachment_base64"]}
+            data["attachment_base64"] = fields["attachment_base64"]
             if "attachment_type" in fields:
                 data["attachment_type"] = fields["attachment_type"]
 
@@ -92,7 +106,7 @@ class PushoverClient:
             raise TransientDeliveryError(
                 f"pushover status={response.status_code} body={response.text}"
             )
-        if response.status_code >= 400:
+        if response.status_code >= 300:  # redirects are not followed, so not accepted
             raise PermanentDeliveryError(
                 f"pushover status={response.status_code} body={response.text}"
             )

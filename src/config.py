@@ -61,6 +61,10 @@ def load_pushover_clients(environment: Mapping[str, str]) -> dict[str, PushoverC
         user_key_variable = f"PUSHOVER_{app_name}_USER_KEY"
         if not (user_key := environment.get(user_key_variable)):
             raise ConfigError(f"{variable_name} is set but {user_key_variable} is not")
+        if app_name.lower() in clients:
+            raise ConfigError(
+                f"Pushover app '{app_name.lower()}' is configured more than once (names are case-insensitive)"
+            )
         clients[app_name.lower()] = PushoverClient(token, user_key)
     if not clients:
         raise ConfigError(
@@ -80,12 +84,16 @@ def load_kafka_settings(environment: Mapping[str, str]) -> KafkaSettings:
         for name, value in environment.items()
         if name.startswith(KAFKA_PASSTHROUGH_PREFIX)
     }
+    topic = environment.get("KAFKA_TOPIC", "alerts")
+    dead_letter_topic = environment.get("KAFKA_DEAD_LETTER_TOPIC", "alerts-dead-letter")
+    if topic == dead_letter_topic:
+        raise ConfigError(
+            "KAFKA_TOPIC and KAFKA_DEAD_LETTER_TOPIC must differ, or dead letters are re-consumed forever"
+        )
     return KafkaSettings(
         bootstrap_servers=bootstrap_servers,
-        topic=environment.get("KAFKA_TOPIC", "alerts"),
-        dead_letter_topic=environment.get(
-            "KAFKA_DEAD_LETTER_TOPIC", "alerts-dead-letter"
-        ),
+        topic=topic,
+        dead_letter_topic=dead_letter_topic,
         consumer_group_id=environment.get("KAFKA_CONSUMER_GROUP_ID", "notifiq"),
         librdkafka_overrides=librdkafka_overrides,
     )

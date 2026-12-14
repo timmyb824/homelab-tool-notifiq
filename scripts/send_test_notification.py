@@ -6,6 +6,9 @@ import pika
 from confluent_kafka import Producer
 from rich.console import Console
 
+from src.backends.kafka import build_client_config
+from src.config import load_kafka_settings
+
 
 def publish_to_rabbitmq(body: str) -> None:
     """Publish a persistent message to the RABBITMQ_QUEUE queue."""
@@ -18,6 +21,7 @@ def publish_to_rabbitmq(body: str) -> None:
         pika.ConnectionParameters(
             host=os.environ.get("RABBITMQ_HOST", "localhost"),
             port=int(os.environ.get("RABBITMQ_PORT", "5672")),
+            virtual_host=os.environ.get("RABBITMQ_VHOST", "/"),
             credentials=credentials,
         )
     )
@@ -34,10 +38,18 @@ def publish_to_rabbitmq(body: str) -> None:
 
 def publish_to_kafka(body: str) -> None:
     """Publish to the KAFKA_TOPIC topic and wait until the broker has stored it."""
-    producer = Producer({"bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"]})
-    producer.produce(os.environ.get("KAFKA_TOPIC", "alerts"), value=body)
-    if producer.flush(timeout=10) > 0:
-        raise SystemExit("Timed out waiting for Kafka to accept the message")
+    settings = load_kafka_settings(os.environ)
+    producer = Producer(build_client_config(settings))
+    delivery_errors: list[object] = []
+    producer.produce(
+        settings.topic,
+        value=body,
+        on_delivery=lambda error, _message: error and delivery_errors.append(error),
+    )
+    if producer.flush(timeout=10) > 0 or delivery_errors:
+        raise SystemExit(
+            f"Kafka did not accept the message: {delivery_errors or 'timed out'}"
+        )
 
 
 def main() -> None:
