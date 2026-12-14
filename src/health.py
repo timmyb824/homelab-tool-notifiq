@@ -1,79 +1,61 @@
-import os
 import threading
+import time
 from typing import Literal
 
-import pika
 from flask import Flask, Response, jsonify
-
-from src.logging_config import setup_logging
-
-setup_logging()
-
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+# /healthz fails when the consume loop has not reported in for this long (hung loop).
+# Retry waits also report in, so a long Pushover outage does not look like a hang.
+LOOP_STALE_AFTER_SECONDS = 300
 
 app = Flask(__name__)
 
 
+class ConsumerState:
+    """What the backends report so the probes can describe the consumer itself."""
+
+    def __init__(self) -> None:
+        """Start disconnected; the stale-loop clock starts now so startup gets a grace period."""
+        self.connected = False
+        self.last_alive_at = time.monotonic()
+
+    def mark_alive(self) -> None:
+        """Record that the consume loop (or a retry wait) is still running."""
+        self.last_alive_at = time.monotonic()
+
+    def is_loop_alive(self) -> bool:
+        """True if the loop reported in within LOOP_STALE_AFTER_SECONDS."""
+        return time.monotonic() - self.last_alive_at < LOOP_STALE_AFTER_SECONDS
+
+
+consumer_state = ConsumerState()
+
+
 @app.route("/metrics")
-def metrics():
-    """
-    Prometheus metrics endpoint.
-    """
+def metrics() -> Response:
+    """Prometheus metrics endpoint."""
     return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
 
 @app.route("/healthz")
-def healthz() -> tuple[Response, Literal[200]]:
-    """
-    Health check endpoint.
-    """
-    return jsonify(status="ok"), 200
-
-
-# @app.route("/readyz")
-# def readyz() -> tuple[Response, Literal[200]]:
-#     """
-#     Readiness check endpoint.
-#     """
-#     return jsonify(status="ready"), 200
+def healthz() -> tuple[Response, Literal[200, 503]]:
+    """Liveness: 200 while the consume loop is making progress; 503 means restart me."""
+    if consumer_state.is_loop_alive():
+        return jsonify(status="ok"), 200
+    return jsonify(status="stuck", reason="consume loop has not reported in"), 503
 
 
 @app.route("/readyz")
-def readyz() -> tuple[Response, int]:
-    """
-    Readiness check endpoint: only ready if RabbitMQ is reachable.
-    """
-    rabbitmq_host = os.environ.get("RABBITMQ_HOST", "localhost")
-    rabbitmq_port = int(os.environ.get("RABBITMQ_PORT", 5672))
-    rabbitmq_user = os.environ.get("RABBITMQ_USER", "guest")
-    rabbitmq_pass = os.environ.get("RABBITMQ_PASS", "guest")
-    rabbitmq_vhost = os.environ.get("RABBITMQ_VHOST", "/")
-
-    try:
-        credentials = pika.PlainCredentials(rabbitmq_user, rabbitmq_pass)
-        params = pika.ConnectionParameters(
-            host=rabbitmq_host,
-            port=rabbitmq_port,
-            virtual_host=rabbitmq_vhost,
-            credentials=credentials,
-            connection_attempts=1,
-            socket_timeout=2,
-        )
-        conn = pika.BlockingConnection(params)
-        conn.close()
+def readyz() -> tuple[Response, Literal[200, 503]]:
+    """Readiness: 200 only while the consumer is connected to its message broker."""
+    if consumer_state.connected:
         return jsonify(status="ready"), 200
-    except Exception as e:
-        return jsonify(status="not ready", reason=str(e)), 503
+    return jsonify(status="not ready", reason="not connected to message broker"), 503
 
 
 def start_health_server(port: int = 8080) -> threading.Thread:
-    """
-    Start the health server.
-    Args:
-        port: Port to run the health server on.
-    Returns:
-        Thread: Thread running the health server.
-    """
+    """Run the probe/metrics server on a daemon thread and return the thread."""
     thread = threading.Thread(
         target=app.run, kwargs={"host": "0.0.0.0", "port": port}, daemon=True
     )

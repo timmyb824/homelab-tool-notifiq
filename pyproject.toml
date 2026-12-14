@@ -2,18 +2,17 @@
 name = "notifiq"
 version = "1.11.0"
 authors = [{ name = "Timothy Bryant", email = "timothy.bryant@timmybtech.com" }]
-description = "A modular notification routing hub for RabbitMQ, Apprise, Loki, and more."
+description = "Consumes alerts from Kafka or RabbitMQ and delivers them to Pushover."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pika",
-    "apprise",
-    "python-dotenv",
-    "requests",
     "flask",
     "python-json-logger",
     "httpx>=0.28.1",
     "prometheus-client>=0.22.1",
+    "confluent-kafka>=2.16.2",
+    "rich>=14.2.0",
 ]
 
 [project.optional-dependencies]
