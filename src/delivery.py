@@ -118,6 +118,15 @@ def process_message(
             )
             wait(delay)
             continue
+        except Exception as error:
+            # A malformed field (e.g. a non-string device list) must not crash-loop the
+            # consumer on a message it can never send; dead-letter it like any bad input.
+            MESSAGES_ERRORS.labels(backend=backend).inc()
+            MESSAGES_DEAD_LETTERED.labels(
+                backend=backend, reason="unexpected_error"
+            ).inc()
+            logging.exception("Dead-lettering message (unexpected_error)")
+            return DeadLetter(reason="unexpected_error", detail=repr(error))
         MESSAGES_DELIVERED.labels(backend=backend).inc()
         MESSAGE_PROCESSING_TIME.labels(backend=backend).observe(
             time.monotonic() - started_at

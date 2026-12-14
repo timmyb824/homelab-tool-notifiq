@@ -105,3 +105,12 @@ def test_shutdown_during_retry_propagates() -> None:
             pushover_clients={"default": FakeClient([TransientDeliveryError("x")])},
             wait=stop,
         )
+
+
+def test_unexpected_exception_is_dead_lettered_not_raised() -> None:
+    """A malformed field that makes send() blow up must dead-letter, not crash the consumer."""
+    result = deliver(
+        {"message": "M", "pushover_device": [1]},
+        {"default": FakeClient([TypeError("bad")])},
+    )
+    assert result is not None and result.reason == "unexpected_error"
