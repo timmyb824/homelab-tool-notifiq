@@ -2,6 +2,31 @@
 
 <!-- version list -->
 
+## v2.0.0 (2026-12-14)
+
+### Bug Fixes
+
+- Address PR review feedback
+  ([`3087b72`](https://github.com/timmyb824/homelab-tool-notifiq/commit/3087b72d723eed23f02c02f7b02e03abf6d0feef))
+
+- Dead-letter messages that raise unexpected errors instead of crash-looping
+  ([`e67958c`](https://github.com/timmyb824/homelab-tool-notifiq/commit/e67958ce58affe16bbe5a52e10c6c483c0bb1896))
+
+- Stop forwarding message-supplied callback URLs to Pushover
+  ([`541b658`](https://github.com/timmyb824/homelab-tool-notifiq/commit/541b6585cb9bee2bbb487b7565209f506e396c28))
+
+### Features
+
+- Add Kafka backend and make Pushover the only notifier
+  ([`0322b2b`](https://github.com/timmyb824/homelab-tool-notifiq/commit/0322b2bfc7a395eeafeb87cf4fb404eb8b6bb8ea))
+
+### Breaking Changes
+
+- Apprise, ntfy, Mattermost and Loki notifiers and channel routing are removed. Pushover credentials
+  are now read from PUSHOVER_<APP>_TOKEN / PUSHOVER_<APP>_USER_KEY (and PUSHOVER_DEFAULT_*); unknown
+  pushover_app values are rejected. Metric label `channel` is renamed to `backend`.
+
+
 ## v1.11.0 (2025-11-03)
 
 ### Features

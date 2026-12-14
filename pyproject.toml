@@ -1,6 +1,6 @@
 [project]
 name = "notifiq"
-version = "1.11.0"
+version = "2.0.0"
 authors = [{ name = "Timothy Bryant", email = "timothy.bryant@timmybtech.com" }]
 description = "Consumes alerts from Kafka or RabbitMQ and delivers them to Pushover."
 readme = "README.md"
