@@ -1,4 +1,4 @@
-FROM docker.io/library/python:3.12.10-alpine3.21 AS builder
+FROM docker.io/library/python:3.12.10-slim-bookworm AS builder
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 
 ENV UV_PYTHON_DOWNLOADS=0
@@ -21,13 +21,12 @@ RUN uv sync --locked
 
 ####################################################################################################
 
-FROM docker.io/library/python:3.12.10-alpine3.21 AS runtime
+FROM docker.io/library/python:3.12.10-slim-bookworm AS runtime
 
-RUN apk update --no-cache && apk upgrade --no-cache
-RUN apk upgrade busybox libcrypto3 libssl3
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 # Create app user and group
-RUN addgroup -S app && adduser -S app -G app
+RUN groupadd --system app && useradd --system --gid app app
 
 COPY --from=builder --chown=app:app /app /app
 
