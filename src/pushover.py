@@ -29,7 +29,6 @@ PASSTHROUGH_FIELDS = (
     "ttl",
     "retry",
     "expire",
-    "callback",
 )
 # Pushover rejects priority 2 without these; used when the message omits them.
 EMERGENCY_DEFAULTS = {"retry": 60, "expire": 3600}
